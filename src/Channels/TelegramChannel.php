@@ -85,9 +85,9 @@ class TelegramChannel extends AbstractChannel
             $params['message_thread_id'] = $threadId;
         }
 
-        $response = Http::timeout(15)
+        $response = self::guarded($token, fn () => Http::timeout(15)
             ->asForm()
-            ->post("https://api.telegram.org/bot{$token}/sendMessage", $params);
+            ->post(self::endpoint($token, 'sendMessage'), $params));
 
         if (! $response->successful() || ($response->json('ok') !== true)) {
             // Pesan galat Telegram justru yang paling menolong saat menyiapkan
@@ -392,7 +392,7 @@ class TelegramChannel extends AbstractChannel
 
         try {
             $token = (string) Vault::get('telegram', 'bot_token');
-            $me = Http::timeout(10)->get("https://api.telegram.org/bot{$token}/getMe");
+            $me = self::guarded($token, fn () => Http::timeout(10)->get(self::endpoint($token, 'getMe')));
 
             if ($me->json('ok') !== true) {
                 return ['success' => false, 'message' => 'Token ditolak: '.($me->json('description') ?? 'tidak dikenali')];
@@ -407,10 +407,10 @@ class TelegramChannel extends AbstractChannel
 
             // Kirim betulan: token yang sah tidak menjamin bot ada di grup itu,
             // dan itu justru kekeliruan penyiapan yang paling sering terjadi.
-            $uji = Http::timeout(15)->asForm()->post("https://api.telegram.org/bot{$token}/sendMessage", [
+            $uji = self::guarded($token, fn () => Http::timeout(15)->asForm()->post(self::endpoint($token, 'sendMessage'), [
                 'chat_id' => $chatId,
                 'text' => 'Uji koneksi Nawasara — bila pesan ini terlihat, penyiapannya berhasil.',
-            ]);
+            ]));
 
             if ($uji->json('ok') !== true) {
                 return ['success' => false, 'message' => 'Token sah, tetapi gagal mengirim: '.($uji->json('description') ?? '?')];
@@ -418,7 +418,54 @@ class TelegramChannel extends AbstractChannel
 
             return ['success' => true, 'message' => "Terhubung sebagai @{$nama}, pesan uji terkirim."];
         } catch (\Throwable $e) {
-            return ['success' => false, 'message' => 'Gagal: '.$e->getMessage()];
+            return ['success' => false, 'message' => 'Gagal: '.self::redact($e->getMessage(), $token ?? '')];
         }
+    }
+
+    protected static function endpoint(#[\SensitiveParameter] string $token, string $method): string
+    {
+        return "https://api.telegram.org/bot{$token}/{$method}";
+    }
+
+    /**
+     * Jalankan panggilan Bot API tanpa membocorkan token lewat galatnya.
+     *
+     * ⚠️ Token Bot API ada DI DALAM URL, dan galat koneksi Laravel/Guzzle
+     * (`cURL error 35 ... for https://api.telegram.org/bot<token>/...`) memuat
+     * URL itu utuh. Galat tersebut lalu tercatat di log Laravel dan di kolom
+     * `error` NotificationLog yang terbaca dari panel. Itu yang terjadi di prod
+     * (3 Desember 2026) setiap kali koneksi ke Telegram terputus.
+     *
+     * Galat asli TIDAK dirantai sebagai `previous`: Laravel ikut mencatat
+     * rantainya, dan galat Guzzle di dalamnya memuat URL yang sama. Token
+     * ditandai `#[\SensitiveParameter]` karena jejak galat baru memuat
+     * argumen pemanggilan fungsi ini (PHP 8.2+ menggantinya dengan
+     * SensitiveParameterValue).
+     *
+     * @template T
+     *
+     * @param  callable(): T  $call
+     * @return T
+     */
+    public static function guarded(#[\SensitiveParameter] string $token, callable $call): mixed
+    {
+        try {
+            return $call();
+        } catch (\Throwable $e) {
+            throw new \RuntimeException('Telegram tidak terjangkau: '.self::redact($e->getMessage(), $token));
+        }
+    }
+
+    /**
+     * Ganti token bot dalam teks. Bentuk `bot<id>:<rahasia>` juga disapu,
+     * untuk berjaga-jaga bila token di Vault berbeda dari yang ada di URL.
+     */
+    public static function redact(string $text, #[\SensitiveParameter] string $token): string
+    {
+        if ($token !== '') {
+            $text = str_replace($token, '<token>', $text);
+        }
+
+        return (string) preg_replace('/bot\d+:[A-Za-z0-9_-]{20,}/', 'bot<token>', $text);
     }
 }
