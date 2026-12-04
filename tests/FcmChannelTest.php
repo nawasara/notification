@@ -47,6 +47,32 @@ class FcmChannelTest extends TestCase
         $this->assertArrayNotHasKey('data', $m, 'tanpa push_data, kunci data tidak dikirim');
     }
 
+    /** A data-only message (no title, no body) must not emit a `notification` key. */
+    public function test_data_only_message_has_no_notification_key(): void
+    {
+        $payload = new NotificationPayload(
+            uuid: 'u-2', channel: 'fcm', recipient: self::TOKEN,
+            subject: null, body: '', context: ['push_data' => ['type' => 'session.revoked']],
+        );
+
+        $m = FcmChannel::buildMessage($payload);
+
+        $this->assertArrayNotHasKey('notification', $m);
+        $this->assertSame(['type' => 'session.revoked'], $m['data']);
+        $this->assertSame('high', $m['android']['priority']);
+    }
+
+    /** Callers that send a title and a body keep the same shape as before. */
+    public function test_message_with_title_and_body_keeps_notification_key(): void
+    {
+        $m = FcmChannel::buildMessage($this->payload());
+
+        $this->assertSame(
+            ['title' => 'Laporan Anda sedang ditangani', 'body' => 'Laporan LB-2026-10-0001 sedang ditangani.'],
+            $m['notification']
+        );
+    }
+
     /** FCM menolak seluruh pesan bila ada nilai data yang bukan string. */
     public function test_nilai_data_selalu_string(): void
     {
