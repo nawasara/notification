@@ -160,14 +160,18 @@ class FcmChannel extends AbstractChannel
             $android['notification'] = ['channel_id' => (string) $payload->context['push_channel']];
         }
 
-        $message = [
-            'token' => $payload->recipient,
-            'notification' => array_filter([
-                'title' => $payload->subject,
-                'body' => $body,
-            ], fn ($v) => $v !== null && $v !== ''),
-            'android' => $android,
-        ];
+        // A data-only message (no title and no body) must not carry a
+        // `notification` key at all: FCM may reject an empty one.
+        $notification = array_filter([
+            'title' => $payload->subject,
+            'body' => $body,
+        ], fn ($v) => $v !== null && $v !== '');
+
+        $message = ['token' => $payload->recipient];
+        if ($notification !== []) {
+            $message['notification'] = $notification;
+        }
+        $message['android'] = $android;
 
         if ($data !== []) {
             $message['data'] = $data;
