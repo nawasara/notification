@@ -24,7 +24,9 @@ use Nawasara\Vault\Facades\Vault;
  * ## Credentials
  *
  * The service account JSON from Firebase (Project settings, Service
- * accounts, Generate private key) sits in Vault group `fcm`. The project id is
+ * accounts, Generate private key) sits in Vault group `fcm` (vaultGroup()); an
+ * app with its own Firebase project subclasses this channel with another
+ * group, never falling back to `fcm`. The project id is
  * read from inside that JSON rather than typed separately: two fields that
  * must agree are two fields that eventually do not.
  *
@@ -56,6 +58,17 @@ class FcmChannel extends AbstractChannel
         return 'fcm';
     }
 
+    /**
+     * Vault group holding the service account. Hub warga uses `fcm`; an app
+     * with its own Firebase project overrides this. No fallback to `fcm`: a
+     * key from another project makes FCM answer SENDER_ID_MISMATCH, and the
+     * healthy token would be deleted as dead.
+     */
+    public function vaultGroup(): string
+    {
+        return 'fcm';
+    }
+
     public function isReady(): bool
     {
         return $this->serviceAccount() !== null;
@@ -75,7 +88,7 @@ class FcmChannel extends AbstractChannel
     {
         $account = $this->serviceAccount();
         if ($account === null) {
-            throw new \RuntimeException('FCM belum dikonfigurasi di Vault (grup: fcm).');
+            throw new \RuntimeException('FCM belum dikonfigurasi di Vault (grup: '.$this->vaultGroup().').');
         }
 
         $response = Http::timeout(15)
@@ -271,10 +284,10 @@ class FcmChannel extends AbstractChannel
     protected function serviceAccount(): ?array
     {
         try {
-            if (! Vault::isConfigured('fcm')) {
+            if (! Vault::isConfigured($this->vaultGroup())) {
                 return null;
             }
-            $json = json_decode((string) Vault::get('fcm', 'service_account_json'), true);
+            $json = json_decode((string) Vault::get($this->vaultGroup(), 'service_account_json'), true);
         } catch (\Throwable) {
             return null;
         }

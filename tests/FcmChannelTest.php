@@ -185,4 +185,32 @@ class FcmChannelTest extends TestCase
         // google-services.json milik aplikasi sering salah tempel ke sini.
         $this->assertNull(FcmChannel::parseServiceAccount(['project_info' => ['project_id' => 'x'], 'client' => []]));
     }
+
+    /** Hub warga tetap memakai grup `fcm`. */
+    public function test_grup_vault_bawaan_fcm(): void
+    {
+        $this->assertSame('fcm', (new FcmChannel)->vaultGroup());
+    }
+
+    /**
+     * Aplikasi lain (Kisara) memakai project Firebase sendiri lewat subkelas
+     * dengan grup Vault lain. Tanpa jatuh ke `fcm`: kunci project lain membuat
+     * FCM menjawab SENDER_ID_MISMATCH dan token yang sehat ikut terhapus.
+     */
+    public function test_subkelas_memilih_grup_vault_sendiri(): void
+    {
+        $kisara = new class extends FcmChannel
+        {
+            public function vaultGroup(): string
+            {
+                return 'fcm-kisara';
+            }
+        };
+
+        $this->assertSame('fcm-kisara', $kisara->vaultGroup());
+        $this->assertSame('fcm', $kisara->name(), 'nama kanal tetap fcm');
+        $source = (string) file_get_contents(__DIR__.'/../src/Channels/FcmChannel.php');
+        $this->assertStringNotContainsString("Vault::isConfigured('fcm')", $source, 'grup tidak ditulis mati');
+        $this->assertStringNotContainsString("Vault::get('fcm'", $source, 'grup tidak ditulis mati');
+    }
 }
